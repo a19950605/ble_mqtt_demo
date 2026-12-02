@@ -17,14 +17,6 @@ export default function NavTabs() {
         </div>
       </div>
       <div className="nav-group">
-        <span className="nav-group-label">CCTV 人流</span>
-        <div className="nav-tabs">
-          <NavLink to="/cctv" className={linkClass}>
-            週報分析
-          </NavLink>
-        </div>
-      </div>
-      <div className="nav-group">
         <span className="nav-group-label">系統</span>
         <div className="nav-tabs">
           <NavLink to="/settings" className={linkClass}>
