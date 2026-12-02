@@ -1,4 +1,7 @@
 import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import mqtt from 'mqtt'
 import { createStore } from './store.mjs'
@@ -10,6 +13,47 @@ import {
   publicSettings,
 } from './settings.mjs'
 import { config } from './config.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DIST = path.join(__dirname, '..', 'dist')
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+}
+
+function tryServeStatic(req, res, urlPath) {
+  if (!fs.existsSync(DIST)) return false
+  let rel = decodeURIComponent(urlPath || '/')
+  if (rel === '/') rel = '/index.html'
+  const filePath = path.normalize(path.join(DIST, rel))
+  if (!filePath.startsWith(DIST)) {
+    res.writeHead(403)
+    res.end('forbidden')
+    return true
+  }
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    const ext = path.extname(filePath)
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' })
+    fs.createReadStream(filePath).pipe(res)
+    return true
+  }
+  // SPA fallback
+  const index = path.join(DIST, 'index.html')
+  if (fs.existsSync(index)) {
+    res.writeHead(200, { 'Content-Type': MIME['.html'] })
+    fs.createReadStream(index).pipe(res)
+    return true
+  }
+  return false
+}
 
 const store = createStore()
 let settings = loadSettings()
@@ -184,6 +228,8 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  if (tryServeStatic(req, res, url)) return
+
   res.writeHead(404)
   res.end('not found')
 })
@@ -222,7 +268,9 @@ setInterval(() => {
 connectMqtt()
 
 server.listen(config.ws.port, () => {
-  console.log(`[ws] ws://localhost:${config.ws.port}`)
-  console.log(`[http] http://localhost:${config.ws.port}/api/snapshot`)
-  console.log(`[http] http://localhost:${config.ws.port}/api/settings`)
+  console.log(`[listen] http://0.0.0.0:${config.ws.port}`)
+  console.log(`[ws] /ws`)
+  console.log(`[api] /api/snapshot  /api/settings`)
+  if (fs.existsSync(DIST)) console.log(`[ui] serving ${DIST}`)
+  else console.log(`[ui] no dist/ yet — run npm run build`)
 })

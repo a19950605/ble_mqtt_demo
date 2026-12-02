@@ -7,7 +7,7 @@ export const config = {
     gatewayMac: process.env.GATEWAY_MAC || '28ABFAF89854',
   },
   ws: {
-    port: Number(process.env.WS_PORT || 8787),
+    port: Number(process.env.PORT || process.env.WS_PORT || 8787),
   },
   analytics: {
     /** Devices weaker than this are ignored for sessions / dwell */
