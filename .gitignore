@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 server/settings.json
+server/data/
 tsconfig.tsbuildinfo
 crowd-ui
 camera/.env

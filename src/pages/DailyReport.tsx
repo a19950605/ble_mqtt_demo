@@ -19,8 +19,6 @@ export default function DailyReport() {
   const categories = client?.categories ?? []
   const nearbyList = client?.nearbyList ?? []
   const maxCat = Math.max(...categories.map((d) => d.count), 1)
-  const hasData = (client?.nearToday ?? 0) > 0
-
   const enter = snapshot?.today.enter ?? 0
   const exit = snapshot?.today.exit ?? 0
   const insideEst = snapshot?.today.inside ?? client?.nearbyNow ?? 0
@@ -31,6 +29,7 @@ export default function DailyReport() {
     return hourly.map((row) => ({
       ...row,
       insideEst: row.inside,
+      uniqueNear: row.nearDevices ?? row.uniqueDevices ?? 0,
     }))
   }, [hourly])
 
@@ -56,7 +55,7 @@ export default function DailyReport() {
         <div>
           <h1>JTSoft BLE 日報</h1>
           <p>
-            {snapshot?.today.date ?? date} ｜ 營業 09:00–21:00
+            {snapshot?.today.date ?? date} ｜ 營業 09:00–21:00（香港時間）
             {!connected ? ' ｜ 離線' : ''}
           </p>
         </div>
@@ -95,7 +94,7 @@ export default function DailyReport() {
             <BarChart
               items={hourly.map((h) => ({
                 label: h.label,
-                value: hasData ? (h.nearDevices ?? h.uniqueDevices) : 0,
+                value: h.nearDevices ?? h.uniqueDevices ?? 0,
               }))}
             />
           )}
@@ -122,7 +121,7 @@ export default function DailyReport() {
                   <td className="mono">{row.enter}</td>
                   <td className="mono">{row.exit}</td>
                   <td className="mono">{row.insideEst}</td>
-                  <td className="mono">{row.nearDevices ?? row.uniqueDevices}</td>
+                  <td className="mono">{row.uniqueNear}</td>
                 </tr>
               ))}
             </tbody>

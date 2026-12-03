@@ -1,18 +1,42 @@
 import { broadcastKindOf, formatMac, localNameOf } from './decode.mjs'
 import { CATEGORY_ORDER, clientCategory } from './categories.mjs'
 import { config } from './config.mjs'
+import { recordCctvCrossing, getCctvWeekReport } from './cctvHistory.mjs'
+
+/** Shop local time (EC2 is often UTC — without this, hourly unique stays 0 all morning HKT) */
+const STORE_TZ = process.env.STORE_TZ || 'Asia/Hong_Kong'
+
+function tzParts(tsSec) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: STORE_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+  const map = {}
+  for (const p of fmt.formatToParts(new Date(tsSec * 1000))) {
+    if (p.type !== 'literal') map[p.type] = p.value
+  }
+  return map
+}
 
 function dayKey(tsSec) {
-  const d = new Date(tsSec * 1000)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const p = tzParts(tsSec)
+  return `${p.year}-${p.month}-${p.day}`
 }
 
 function formatTs(tsSec) {
   if (!tsSec) return ''
-  const d = new Date(tsSec * 1000)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const p = tzParts(tsSec)
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`
+}
+
+function hourOf(tsSec) {
+  return Number(tzParts(tsSec).hour)
 }
 
 function emptyHourly() {
@@ -25,6 +49,8 @@ function emptyHourly() {
       enter: 0,
       exit: 0,
       inside: 0,
+      camEnter: 0,
+      camExit: 0,
       bleSightings: 0,
       uniqueMacs: new Set(),
       nearMacs: new Set(),
@@ -34,7 +60,7 @@ function emptyHourly() {
 }
 
 function hourRow(hourly, tsSec) {
-  const h = new Date(tsSec * 1000).getHours()
+  const h = hourOf(tsSec)
   return hourly.find((r) => Number(r.label.slice(0, 2)) === h) || null
 }
 
@@ -118,19 +144,23 @@ export function createStore() {
     state.cameraLastHeartbeat = tm
   }
 
-  /** CCTV door-line crossing — does not touch BLE today.enter/exit */
+  /** CCTV crossing — does not touch BLE today.enter/exit */
   function ingestCameraCrossing(direction) {
     const tm = Math.floor(Date.now() / 1000)
     ensureDay(tm)
     state.cameraOnline = true
     state.cameraLastHeartbeat = tm
+    const row = hourRow(state.hourly, tm)
     if (direction === 'in') {
       state.cctvEnterToday += 1
       state.cctvInside += 1
+      if (row) row.camEnter = (row.camEnter || 0) + 1
     } else if (direction === 'out') {
       state.cctvExitToday += 1
       state.cctvInside = Math.max(0, state.cctvInside - 1)
+      if (row) row.camExit = (row.camExit || 0) + 1
     }
+    recordCctvCrossing(dayKey(tm), hourOf(tm), direction)
   }
 
   function addCategoryMac(category, mac) {
@@ -499,6 +529,8 @@ export function createStore() {
       bleSightings: r.bleSightings,
       uniqueDevices: r.uniqueMacs.size,
       nearDevices: r.nearMacs.size,
+      camEnter: r.camEnter || 0,
+      camExit: r.camExit || 0,
     }))
 
     const peak = [...hourly].sort((a, b) => b.nearDevices - a.nearDevices)[0]
@@ -539,7 +571,19 @@ export function createStore() {
         enter: state.cctvEnterToday,
         exit: state.cctvExitToday,
         inside: Math.max(0, state.cctvInside),
+        timezone: STORE_TZ,
       },
+      cctvReport: getCctvWeekReport(dayKey(nowSec), {
+        enter: state.cctvEnterToday,
+        exit: state.cctvExitToday,
+        inside: Math.max(0, state.cctvInside),
+        hourly: hourly.map((h) => ({
+          label: h.label,
+          range: h.range,
+          enter: h.camEnter,
+          exit: h.camExit,
+        })),
+      }),
       today: {
         date: state.today,
         enter,

@@ -17,6 +17,27 @@ export type HourlyRow = {
   bleSightings: number
   uniqueDevices: number
   nearDevices?: number
+  camEnter?: number
+  camExit?: number
+}
+
+export type CctvWeekReport = {
+  timezone: string
+  storeName: string
+  weekRange: { start: string; end: string; label: string }
+  kpis: {
+    totalFootfall: number
+    avgDaily: number
+    peakSlot: { hours: string; count: number }
+    peakDay: { date: string; short: string; count: number; vsAvgPct: number }
+    todayEnter: number
+    todayExit: number
+    todayInside: number
+  }
+  dailyTrend: { date: string; label: string; count: number; exit?: number }[]
+  hourlyShare: { label: string; count: number; pct: number }[]
+  weekdayShare: { label: string; count: number; pct: number }[]
+  note?: string
 }
 
 export type Snapshot = {
@@ -40,7 +61,9 @@ export type Snapshot = {
     enter: number
     exit: number
     inside: number
+    timezone?: string
   }
+  cctvReport?: CctvWeekReport
   client: {
     nearbyNow: number
     nearToday: number
