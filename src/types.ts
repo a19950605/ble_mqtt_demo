@@ -33,7 +33,13 @@ export type Snapshot = {
     lastBleAt: number | null
     cameraOnline: boolean
     cameraLastHeartbeat: number | null
+    cameraEnabled?: boolean
     countsFrom?: 'camera' | 'ble'
+  }
+  camera?: {
+    enter: number
+    exit: number
+    inside: number
   }
   client: {
     nearbyNow: number
@@ -119,5 +125,12 @@ export type Snapshot = {
   config: {
     rssiThreshold: number
     sessionGapSec: number
+  }
+  cameraView?: {
+    hasFrame: boolean
+    people: number
+    at: number
+    streamUrl: string
+    frameUrl: string
   }
 }

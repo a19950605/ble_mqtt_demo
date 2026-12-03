@@ -14,6 +14,11 @@ dist-ssr
 server/settings.json
 tsconfig.tsbuildinfo
 crowd-ui
+camera/.env
+camera/.venv/
+camera/**/__pycache__/
+camera/*.pt
+*.pt
 
 # Editor directories and files
 .vscode/*

@@ -13,6 +13,12 @@ import {
   publicSettings,
 } from './settings.mjs'
 import { config } from './config.mjs'
+import {
+  setCameraFrame,
+  getCameraFrame,
+  getCameraFrameMeta,
+  hasRecentFrame,
+} from './cameraFrames.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
@@ -86,12 +92,31 @@ function readBody(req) {
   })
 }
 
+function readRawBody(req, limit = 3_000_000) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (c) => {
+      size += c.length
+      if (size > limit) {
+        reject(new Error('frame too large'))
+        req.destroy()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+
 function json(res, code, obj) {
   res.writeHead(code, {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET,PUT,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Content-Type, X-People-Count, X-Enter-Count, X-Exit-Count',
   })
   res.end(JSON.stringify(obj))
 }
@@ -189,6 +214,14 @@ const server = http.createServer(async (req, res) => {
       eventTopic: topics(settings.gatewayMac).event,
       mqttUrl: mqttUrl(settings),
     }
+    const fm = getCameraFrameMeta()
+    snap.cameraView = {
+      hasFrame: hasRecentFrame(),
+      people: fm.people,
+      at: fm.at,
+      streamUrl: '/api/camera/stream',
+      frameUrl: '/api/camera/frame.jpg',
+    }
     json(res, 200, snap)
     return
   }
@@ -228,6 +261,86 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  if (url === '/api/camera/heartbeat' && req.method === 'POST') {
+    store.ingestCameraHeartbeat()
+    json(res, 200, { ok: true })
+    return
+  }
+
+  if (url === '/api/camera/event' && req.method === 'POST') {
+    try {
+      const body = await readBody(req)
+      const direction = body.direction === 'out' ? 'out' : body.direction === 'in' ? 'in' : null
+      if (!direction) {
+        json(res, 400, { ok: false, error: 'direction must be in|out' })
+        return
+      }
+      store.ingestCameraCrossing(direction)
+      json(res, 200, { ok: true, direction })
+    } catch (err) {
+      json(res, 400, { ok: false, error: err.message })
+    }
+    return
+  }
+
+  // Annotated JPEG from shop PC agent → shown on web
+  if (url === '/api/camera/frame' && req.method === 'POST') {
+    try {
+      const buf = await readRawBody(req)
+      const people = Number(req.headers['x-people-count'] || 0)
+      const enters = Number(req.headers['x-enter-count'] || 0)
+      const exits = Number(req.headers['x-exit-count'] || 0)
+      setCameraFrame(buf, { people, enters, exits })
+      store.ingestCameraHeartbeat()
+      json(res, 200, { ok: true, bytes: buf.length })
+    } catch (err) {
+      json(res, 400, { ok: false, error: err.message })
+    }
+    return
+  }
+
+  if (url === '/api/camera/frame.jpg' && req.method === 'GET') {
+    const frame = getCameraFrame()
+    if (!frame) {
+      res.writeHead(404, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' })
+      res.end('no frame yet — start camera agent on shop PC')
+      return
+    }
+    res.writeHead(200, {
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    })
+    res.end(frame)
+    return
+  }
+
+  // MJPEG stream for <img src="/api/camera/stream">
+  if (url === '/api/camera/stream' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+      'Cache-Control': 'no-cache',
+      Connection: 'close',
+      'Access-Control-Allow-Origin': '*',
+    })
+    let stopped = false
+    req.on('close', () => {
+      stopped = true
+    })
+    const tick = () => {
+      if (stopped) return
+      const frame = getCameraFrame()
+      if (frame) {
+        res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`)
+        res.write(frame)
+        res.write('\r\n')
+      }
+      setTimeout(tick, 200)
+    }
+    tick()
+    return
+  }
+
   if (tryServeStatic(req, res, url)) return
 
   res.writeHead(404)
@@ -243,26 +356,30 @@ function broadcast(obj) {
   }
 }
 
-wss.on('connection', (socket) => {
-  const snap = store.snapshot()
+function enrichSnap(snap) {
   snap.gateway = {
     ip: settings.gatewayIp,
     mac: settings.gatewayMac,
     eventTopic: topics(settings.gatewayMac).event,
     mqttUrl: mqttUrl(settings),
   }
-  socket.send(JSON.stringify(snap))
+  const fm = getCameraFrameMeta()
+  snap.cameraView = {
+    hasFrame: hasRecentFrame(),
+    people: fm.people,
+    at: fm.at,
+    streamUrl: '/api/camera/stream',
+    frameUrl: '/api/camera/frame.jpg',
+  }
+  return snap
+}
+
+wss.on('connection', (socket) => {
+  socket.send(JSON.stringify(enrichSnap(store.snapshot())))
 })
 
 setInterval(() => {
-  const snap = store.snapshot()
-  snap.gateway = {
-    ip: settings.gatewayIp,
-    mac: settings.gatewayMac,
-    eventTopic: topics(settings.gatewayMac).event,
-    mqttUrl: mqttUrl(settings),
-  }
-  broadcast(snap)
+  broadcast(enrichSnap(store.snapshot()))
 }, 1000)
 
 connectMqtt()

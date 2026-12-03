@@ -62,8 +62,13 @@ export function createStore() {
     lastEventAt: null,
     cameraOnline: false,
     cameraLastHeartbeat: null,
+    // Legacy flags — leave null so BLE today.enter/exit stay BLE-only (unchanged)
     cameraEnterToday: null,
     cameraExitToday: null,
+    // CCTV page only — never fed into today.enter / today.exit
+    cctvEnterToday: 0,
+    cctvExitToday: 0,
+    cctvInside: 0,
     bleEnterToday: 0,
     bleExitToday: 0,
     scanBatches: [],
@@ -95,11 +100,36 @@ export function createStore() {
       state.bleExitToday = 0
       state.cameraEnterToday = null
       state.cameraExitToday = null
+      state.cctvEnterToday = 0
+      state.cctvExitToday = 0
+      state.cctvInside = 0
       state.scanBatches = []
       state.activeSessions.clear()
       state.nearMacDays = new Map()
       state.visitCountToday = new Map()
       state.deviceProfiles = new Map()
+    }
+  }
+
+  function ingestCameraHeartbeat() {
+    const tm = Math.floor(Date.now() / 1000)
+    ensureDay(tm)
+    state.cameraOnline = true
+    state.cameraLastHeartbeat = tm
+  }
+
+  /** CCTV door-line crossing — does not touch BLE today.enter/exit */
+  function ingestCameraCrossing(direction) {
+    const tm = Math.floor(Date.now() / 1000)
+    ensureDay(tm)
+    state.cameraOnline = true
+    state.cameraLastHeartbeat = tm
+    if (direction === 'in') {
+      state.cctvEnterToday += 1
+      state.cctvInside += 1
+    } else if (direction === 'out') {
+      state.cctvExitToday += 1
+      state.cctvInside = Math.max(0, state.cctvInside - 1)
     }
   }
 
@@ -437,6 +467,11 @@ export function createStore() {
     const lastBle = Math.max(state.lastHeartbeatAt || 0, state.lastEventAt || 0)
     const bleOnline = lastBle > 0 && nowSec - lastBle < 90
 
+    const cameraOnline =
+      state.cameraLastHeartbeat != null && nowSec - state.cameraLastHeartbeat < 30
+    state.cameraOnline = cameraOnline
+
+    // Identical to original: cameraEnterToday stays null → always BLE for today.*
     const enter =
       state.cameraEnterToday != null ? state.cameraEnterToday : state.bleEnterToday
     const exit =
@@ -485,7 +520,7 @@ export function createStore() {
       status: {
         bleOnline,
         lastBleAt: lastBle || null,
-        cameraOnline: state.cameraOnline,
+        cameraOnline,
         cameraLastHeartbeat: state.cameraLastHeartbeat,
         countsFrom: state.cameraEnterToday != null ? 'camera' : 'ble',
       },
@@ -498,6 +533,12 @@ export function createStore() {
         peakPeriod: peakLabel,
         categories: clientCategories(),
         nearbyList,
+      },
+      // CCTV page only
+      camera: {
+        enter: state.cctvEnterToday,
+        exit: state.cctvExitToday,
+        inside: Math.max(0, state.cctvInside),
       },
       today: {
         date: state.today,
@@ -535,6 +576,8 @@ export function createStore() {
   return {
     ingestHeartbeat,
     ingestScanEvent,
+    ingestCameraHeartbeat,
+    ingestCameraCrossing,
     snapshot,
     markMqtt() {},
   }

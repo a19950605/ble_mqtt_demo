@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import LiveMonitor from './pages/LiveMonitor'
 import DailyReport from './pages/DailyReport'
+import CctvLive from './pages/CctvLive'
+import CctvWeeklyReport from './pages/CctvWeeklyReport'
 import Settings from './pages/Settings'
 
 export default function App() {
@@ -9,7 +11,8 @@ export default function App() {
       <Route path="/" element={<LiveMonitor />} />
       <Route path="/report" element={<Navigate to="/ble/report" replace />} />
       <Route path="/ble/report" element={<DailyReport />} />
-      <Route path="/cctv" element={<Navigate to="/" replace />} />
+      <Route path="/cctv" element={<CctvLive />} />
+      <Route path="/cctv/report" element={<CctvWeeklyReport />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
