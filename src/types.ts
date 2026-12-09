@@ -61,6 +61,10 @@ export type Snapshot = {
     enter: number
     exit: number
     inside: number
+    peopleNow?: number
+    male?: number
+    female?: number
+    ageBuckets?: Record<string, number>
     timezone?: string
   }
   cctvReport?: CctvWeekReport

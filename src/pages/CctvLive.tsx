@@ -1,13 +1,13 @@
 import NavTabs from '../components/NavTabs'
 import MetricCard from '../components/MetricCard'
-import CameraView from '../components/CameraView'
 import { formatTs, useLiveFeed } from '../hooks/useLiveFeed'
 
 export default function CctvLive() {
   const { snapshot, connected, error } = useLiveFeed()
   const cam = snapshot?.camera
   const camOnline = snapshot?.status.cameraOnline ?? false
-  const people = snapshot?.cameraView?.people ?? 0
+  const people = cam?.peopleNow ?? snapshot?.cameraView?.people ?? 0
+  const ageEntries = Object.entries(cam?.ageBuckets ?? {}).sort((a, b) => b[1] - a[1])
 
   return (
     <div className="page page-wide cctv-theme">
@@ -15,8 +15,8 @@ export default function CctvLive() {
 
       <header className="page-header cctv-header">
         <div>
-          <h1>CCTV 即時畫面</h1>
-          <p className="cctv-sub">鏡頭人流偵測 ｜ 綠框 = 偵測到人</p>
+          <h1>CCTV 即時數據</h1>
+          <p className="cctv-sub">人流計數 ｜ 即時畫面已關閉以減輕負載</p>
         </div>
         <div className="cctv-meta">
           <div>
@@ -26,7 +26,7 @@ export default function CctvLive() {
             </strong>
           </div>
           <div>
-            <span className="meta-label">鏡頭</span>
+            <span className="meta-label">鏡頭代理</span>
             <strong className={camOnline ? 'status-online' : 'status-offline'}>
               {camOnline ? '在線' : '離線'}
             </strong>
@@ -38,20 +38,62 @@ export default function CctvLive() {
         <MetricCard
           label="畫面人數"
           value={people}
-          sub={camOnline ? `更新於 ${formatTs(snapshot?.status.cameraLastHeartbeat)}` : '等待 shop PC 推送'}
+          sub={camOnline ? `更新於 ${formatTs(snapshot?.status.cameraLastHeartbeat)}` : '等待 shop PC'}
         />
         <MetricCard label="入店人次" value={cam?.enter ?? 0} sub="新出現在畫面" />
         <MetricCard label="離店人次" value={cam?.exit ?? 0} sub="離開畫面約 3 秒" />
         <MetricCard label="店內估算" value={cam?.inside ?? 0} sub="入 − 離" />
       </section>
 
+      <section className="section grid-4">
+        <MetricCard label="男（估計）" value={cam?.male ?? 0} sub="入店時估計" />
+        <MetricCard label="女（估計）" value={cam?.female ?? 0} sub="入店時估計" />
+        <MetricCard
+          label="已估年齡段"
+          value={ageEntries.reduce((s, [, n]) => s + n, 0)}
+          sub="有臉才會計"
+        />
+        <MetricCard
+          label="即時畫面"
+          value={<span style={{ fontSize: 18 }}>已關閉</span>}
+          sub="UPLOAD_FRAMES=0"
+        />
+      </section>
+
       <section className="section">
-        <CameraView online={camOnline} people={people} />
+        <h2 className="section-title">年齡段分佈（估計）</h2>
+        <div className="card" style={{ overflow: 'hidden' }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>年齡段</th>
+                <th>人次</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ageEntries.length === 0 ? (
+                <tr>
+                  <td colSpan={2} style={{ color: 'var(--muted)' }}>
+                    尚無估計（需偵測到臉；僅供 demo）
+                  </td>
+                </tr>
+              ) : (
+                ageEntries.map(([bucket, n]) => (
+                  <tr key={bucket}>
+                    <td className="mono">{bucket}</td>
+                    <td className="mono">{n}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <p className="cctv-disclaimer">
-        CCTV 專用頁。目前 demo：有人進入畫面 → 入店 +1；離開畫面約 3 秒 → 離店 +1。綠框 = 偵測到人。BLE
-        即時監察數字不受影響。
+        年齡／性別為演算法估計，僅供示範，不作身份識別或正式統計。即時 JPEG 串流已關閉以減輕
+        AWS／店舖電腦負載；計數與估計仍由 shop PC 的 <span className="mono">camera\\run.ps1</span>{' '}
+        推送。
       </p>
     </div>
   )

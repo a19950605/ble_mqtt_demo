@@ -95,6 +95,10 @@ export function createStore() {
     cctvEnterToday: 0,
     cctvExitToday: 0,
     cctvInside: 0,
+    cctvPeopleNow: 0,
+    cctvMaleToday: 0,
+    cctvFemaleToday: 0,
+    cctvAgeBuckets: {},
     bleEnterToday: 0,
     bleExitToday: 0,
     scanBatches: [],
@@ -129,6 +133,10 @@ export function createStore() {
       state.cctvEnterToday = 0
       state.cctvExitToday = 0
       state.cctvInside = 0
+      state.cctvPeopleNow = 0
+      state.cctvMaleToday = 0
+      state.cctvFemaleToday = 0
+      state.cctvAgeBuckets = {}
       state.scanBatches = []
       state.activeSessions.clear()
       state.nearMacDays = new Map()
@@ -137,15 +145,18 @@ export function createStore() {
     }
   }
 
-  function ingestCameraHeartbeat() {
+  function ingestCameraHeartbeat(meta = {}) {
     const tm = Math.floor(Date.now() / 1000)
     ensureDay(tm)
     state.cameraOnline = true
     state.cameraLastHeartbeat = tm
+    if (meta.people != null && Number.isFinite(Number(meta.people))) {
+      state.cctvPeopleNow = Math.max(0, Number(meta.people))
+    }
   }
 
   /** CCTV crossing — does not touch BLE today.enter/exit */
-  function ingestCameraCrossing(direction) {
+  function ingestCameraCrossing(direction, meta = {}) {
     const tm = Math.floor(Date.now() / 1000)
     ensureDay(tm)
     state.cameraOnline = true
@@ -155,6 +166,13 @@ export function createStore() {
       state.cctvEnterToday += 1
       state.cctvInside += 1
       if (row) row.camEnter = (row.camEnter || 0) + 1
+      const g = String(meta.gender || '').toLowerCase()
+      if (g === 'male') state.cctvMaleToday += 1
+      if (g === 'female') state.cctvFemaleToday += 1
+      const age = String(meta.ageBucket || meta.age_bucket || '').trim()
+      if (age) {
+        state.cctvAgeBuckets[age] = (state.cctvAgeBuckets[age] || 0) + 1
+      }
     } else if (direction === 'out') {
       state.cctvExitToday += 1
       state.cctvInside = Math.max(0, state.cctvInside - 1)
@@ -571,6 +589,10 @@ export function createStore() {
         enter: state.cctvEnterToday,
         exit: state.cctvExitToday,
         inside: Math.max(0, state.cctvInside),
+        peopleNow: state.cctvPeopleNow,
+        male: state.cctvMaleToday,
+        female: state.cctvFemaleToday,
+        ageBuckets: { ...state.cctvAgeBuckets },
         timezone: STORE_TZ,
       },
       cctvReport: getCctvWeekReport(dayKey(nowSec), {

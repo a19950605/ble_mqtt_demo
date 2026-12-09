@@ -1,43 +1,44 @@
-# Camera agent (Tapo → web with green Person boxes)
+# Camera agent (Tapo → counts / optional age-sex → web)
 
-## Important architecture
+## Architecture
 
 | Where | What runs |
 |-------|-----------|
-| **Shop PC (same Wi‑Fi as Tapo)** | `counter.py` — must see RTSP |
-| **AWS / localhost website** | Node bridge — receives counts + JPEG frames |
-
-AWS **cannot** open `rtsp://192.168.50.112` by itself. The shop PC detects people, draws green boxes, and **pushes** the picture + 入店/離店 to the server.
+| **Shop PC (same Wi‑Fi as Tapo)** | `counter.py` |
+| **AWS / localhost** | Node bridge — counts (+ optional frames) |
 
 ```
-Tapo RTSP  →  shop PC (YOLO + boxes)  →  HTTP push  →  AWS/local web
-                                              ↓
-                                    /api/camera/frame.jpg
-                                    入店 / 離店 numbers
+Tapo RTSP → shop PC (YOLO + optional age/gender) → HTTP events → AWS web
 ```
 
-## Setup once (shop PC)
+Live JPEG upload is **off by default** (`UPLOAD_FRAMES=0`) to reduce load.
+
+## Setup
 
 ```powershell
 cd camera
 .\setup.ps1
 ```
 
-Edit `.env`:
+If RTSP fails:
 
-- `RTSP_URL` — your Tapo URL  
-- `BRIDGE_URL` — `http://127.0.0.1:8787` for local, or `http://<EC2-IP>:8787` for AWS  
+```powershell
+.\.venv\Scripts\python.exe find_camera.py
+```
 
-## Run every time
+Put the printed URL into `.env`. Prefer **`/stream2`** if `/stream1` fails (common on this Tapo).
 
-1. Website up (local `npm run dev` or AWS `pm2`)  
-2. On shop PC:
+Key `.env` flags:
+
+- `BRIDGE_URL=http://YOUR-EC2` (nginx port 80; not `:8787` if blocked)
+- `UPLOAD_FRAMES=0` / `SHOW_PREVIEW=0` — no live video
+- `ENABLE_AGE_GENDER=1` — demo age/sex on enter (face required)
+
+## Run
 
 ```powershell
 cd camera
 .\run.ps1
 ```
 
-Calibrate door line in the preview: `+`/`-` move line, `i` flip enter direction, `q` quit.
-
-Web page shows **鏡頭即時畫面** with green **Person** boxes (same idea as your reference image).
+Age/gender models download once into `camera/models/` on first run.

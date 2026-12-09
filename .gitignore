@@ -18,6 +18,7 @@ crowd-ui
 camera/.env
 camera/.venv/
 camera/**/__pycache__/
+camera/models/
 camera/*.pt
 *.pt
 

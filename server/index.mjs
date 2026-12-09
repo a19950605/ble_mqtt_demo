@@ -262,8 +262,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url === '/api/camera/heartbeat' && req.method === 'POST') {
-    store.ingestCameraHeartbeat()
-    json(res, 200, { ok: true })
+    try {
+      const body = await readBody(req)
+      store.ingestCameraHeartbeat(body || {})
+      json(res, 200, { ok: true })
+    } catch (err) {
+      json(res, 400, { ok: false, error: err.message })
+    }
     return
   }
 
@@ -275,7 +280,7 @@ const server = http.createServer(async (req, res) => {
         json(res, 400, { ok: false, error: 'direction must be in|out' })
         return
       }
-      store.ingestCameraCrossing(direction)
+      store.ingestCameraCrossing(direction, body)
       json(res, 200, { ok: true, direction })
     } catch (err) {
       json(res, 400, { ok: false, error: err.message })
