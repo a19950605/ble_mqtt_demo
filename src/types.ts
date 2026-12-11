@@ -36,6 +36,15 @@ export type CctvWeekReport = {
   }
   dailyTrend: { date: string; label: string; count: number; exit?: number }[]
   hourlyShare: { label: string; count: number; pct: number }[]
+  hourlyByDay?: {
+    date: string
+    short: string
+    weekday: string
+    totalEnter: number
+    totalExit: number
+    hours: { hour: string; enter: number; exit: number; pct: number }[]
+    buckets: { label: string; enter: number; exit: number }[]
+  }[]
   weekdayShare: { label: string; count: number; pct: number }[]
   note?: string
 }
@@ -61,6 +70,7 @@ export type Snapshot = {
     enter: number
     exit: number
     inside: number
+    peakInside?: number
     peopleNow?: number
     male?: number
     female?: number

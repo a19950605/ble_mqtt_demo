@@ -1,7 +1,7 @@
 import { broadcastKindOf, formatMac, localNameOf } from './decode.mjs'
 import { CATEGORY_ORDER, clientCategory } from './categories.mjs'
 import { config } from './config.mjs'
-import { recordCctvCrossing, getCctvWeekReport } from './cctvHistory.mjs'
+import { recordCctvCrossing, getCctvWeekReport, loadDayRecord } from './cctvHistory.mjs'
 
 /** Shop local time (EC2 is often UTC — without this, hourly unique stays 0 all morning HKT) */
 const STORE_TZ = process.env.STORE_TZ || 'Asia/Hong_Kong'
@@ -95,6 +95,7 @@ export function createStore() {
     cctvEnterToday: 0,
     cctvExitToday: 0,
     cctvInside: 0,
+    cctvPeakInside: 0,
     cctvPeopleNow: 0,
     cctvMaleToday: 0,
     cctvFemaleToday: 0,
@@ -118,6 +119,23 @@ export function createStore() {
     today: dayKey(Math.floor(Date.now() / 1000)),
   }
 
+  // Restore today's CCTV totals from disk after process restart
+  ;(function hydrateCctv() {
+    const rec = loadDayRecord(state.today)
+    if (!rec) return
+    state.cctvEnterToday = rec.enter || 0
+    state.cctvExitToday = rec.exit || 0
+    state.cctvInside = Math.max(0, (rec.enter || 0) - (rec.exit || 0))
+    // Hydrate peak from disk but never treat enter−exit as concurrent peak
+    state.cctvPeakInside = Math.max(0, Number(rec.peakInside) || 0)
+    for (const [hk, v] of Object.entries(rec.byHour || {})) {
+      const row = state.hourly.find((r) => r.label.startsWith(hk))
+      if (!row) continue
+      row.camEnter = v.enter || 0
+      row.camExit = v.exit || 0
+    }
+  })()
+
   function ensureDay(tsSec) {
     const key = dayKey(tsSec)
     if (key !== state.today) {
@@ -133,6 +151,7 @@ export function createStore() {
       state.cctvEnterToday = 0
       state.cctvExitToday = 0
       state.cctvInside = 0
+      state.cctvPeakInside = 0
       state.cctvPeopleNow = 0
       state.cctvMaleToday = 0
       state.cctvFemaleToday = 0
@@ -145,6 +164,13 @@ export function createStore() {
     }
   }
 
+  function bumpPeakFromPeopleNow() {
+    // Peak = max concurrent people actually seen on camera — never enter−exit drift
+    if (state.cctvPeopleNow > state.cctvPeakInside) {
+      state.cctvPeakInside = state.cctvPeopleNow
+    }
+  }
+
   function ingestCameraHeartbeat(meta = {}) {
     const tm = Math.floor(Date.now() / 1000)
     ensureDay(tm)
@@ -152,6 +178,13 @@ export function createStore() {
     state.cameraLastHeartbeat = tm
     if (meta.people != null && Number.isFinite(Number(meta.people))) {
       state.cctvPeopleNow = Math.max(0, Number(meta.people))
+      // A missed exit leaves enter−exit at 1 after the room is empty
+      if (state.cctvInside > state.cctvPeopleNow) {
+        state.cctvInside = state.cctvPeopleNow
+      }
+      if (state.cctvPeopleNow > state.cctvPeakInside) {
+        state.cctvPeakInside = state.cctvPeopleNow
+      }
     }
   }
 
@@ -165,6 +198,7 @@ export function createStore() {
     if (direction === 'in') {
       state.cctvEnterToday += 1
       state.cctvInside += 1
+      // Do not bump peak from enter−exit; peak only from visible peopleNow
       if (row) row.camEnter = (row.camEnter || 0) + 1
       const g = String(meta.gender || '').toLowerCase()
       if (g === 'male') state.cctvMaleToday += 1
@@ -178,7 +212,9 @@ export function createStore() {
       state.cctvInside = Math.max(0, state.cctvInside - 1)
       if (row) row.camExit = (row.camExit || 0) + 1
     }
-    recordCctvCrossing(dayKey(tm), hourOf(tm), direction)
+    recordCctvCrossing(dayKey(tm), hourOf(tm), direction, {
+      peakInside: state.cctvPeakInside,
+    })
   }
 
   function addCategoryMac(category, mac) {
@@ -518,6 +554,8 @@ export function createStore() {
     const cameraOnline =
       state.cameraLastHeartbeat != null && nowSec - state.cameraLastHeartbeat < 30
     state.cameraOnline = cameraOnline
+    // Stale people count when agent hung / stopped — don't keep showing 畫面人數 1
+    if (!cameraOnline) state.cctvPeopleNow = 0
 
     // Identical to original: cameraEnterToday stays null → always BLE for today.*
     const enter =
@@ -589,6 +627,7 @@ export function createStore() {
         enter: state.cctvEnterToday,
         exit: state.cctvExitToday,
         inside: Math.max(0, state.cctvInside),
+        peakInside: state.cctvPeakInside,
         peopleNow: state.cctvPeopleNow,
         male: state.cctvMaleToday,
         female: state.cctvFemaleToday,
@@ -599,6 +638,7 @@ export function createStore() {
         enter: state.cctvEnterToday,
         exit: state.cctvExitToday,
         inside: Math.max(0, state.cctvInside),
+        peakInside: state.cctvPeakInside,
         hourly: hourly.map((h) => ({
           label: h.label,
           range: h.range,

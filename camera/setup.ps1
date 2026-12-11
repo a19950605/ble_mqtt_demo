@@ -2,8 +2,12 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-  Write-Host "Python not found. Install Python 3.11+ from https://www.python.org/downloads/ (tick Add to PATH)" -ForegroundColor Red
+# Windows often has `py` but not `python` on PATH
+$Py = $null
+if (Get-Command python -ErrorAction SilentlyContinue) { $Py = "python" }
+elseif (Get-Command py -ErrorAction SilentlyContinue) { $Py = "py" }
+else {
+  Write-Host "Python not found. Install 3.11+ from https://www.python.org/downloads/ (tick Add to PATH), or use the py launcher." -ForegroundColor Red
   exit 1
 }
 
@@ -13,7 +17,7 @@ if (-not (Test-Path .env)) {
 }
 
 if (-not (Test-Path .venv)) {
-  python -m venv .venv
+  & $Py -m venv .venv
 }
 
 & .\.venv\Scripts\python.exe -m pip install --upgrade pip

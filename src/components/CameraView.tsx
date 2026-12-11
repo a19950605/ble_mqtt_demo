@@ -10,9 +10,9 @@ export default function CameraView({ online, people = 0, countsFrom }: Props) {
   const [tick, setTick] = useState(0)
   const [ok, setOk] = useState(false)
 
-  // Poll JPEG so it works even if MJPEG is flaky behind some proxies
+  // Poll a bit slower than upload rate to avoid hammering AWS
   useEffect(() => {
-    const id = window.setInterval(() => setTick((t) => t + 1), 400)
+    const id = window.setInterval(() => setTick((t) => t + 1), 900)
     return () => window.clearInterval(id)
   }, [])
 

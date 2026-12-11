@@ -1,5 +1,7 @@
+import { useMemo, useState } from 'react'
 import NavTabs from '../components/NavTabs'
 import { useLiveFeed } from '../hooks/useLiveFeed'
+import { downloadCctvReportExcel } from '../lib/exportExcel'
 
 export default function CctvWeeklyReport() {
   const { snapshot, connected } = useLiveFeed()
@@ -8,12 +10,31 @@ export default function CctvWeeklyReport() {
 
   const dailyTrend = report?.dailyTrend ?? []
   const hourlyShare = report?.hourlyShare ?? []
+  const hourlyByDay = report?.hourlyByDay ?? []
   const weekdayShare = report?.weekdayShare ?? []
   const kpis = report?.kpis
   const maxDaily = Math.max(...dailyTrend.map((d) => d.count), 1)
-  const maxHour = Math.max(...hourlyShare.map((d) => d.pct), 1)
-  const maxWeekday = Math.max(...weekdayShare.map((d) => d.pct), 1)
+  const maxHour = Math.max(...hourlyShare.map((d) => d.count || d.pct), 1)
+  const maxWeekday = Math.max(...weekdayShare.map((d) => d.count || d.pct), 1)
   const hasAny = dailyTrend.some((d) => d.count > 0 || (d.exit ?? 0) > 0)
+
+  const defaultDate =
+    hourlyByDay.find((d) => d.date === snapshot?.today.date)?.date ||
+    hourlyByDay.find((d) => d.totalEnter > 0)?.date ||
+    hourlyByDay[hourlyByDay.length - 1]?.date ||
+    ''
+  const [selectedDate, setSelectedDate] = useState('')
+  const activeDate = selectedDate || defaultDate
+  const dayDetail = useMemo(
+    () => hourlyByDay.find((d) => d.date === activeDate) || null,
+    [hourlyByDay, activeDate],
+  )
+  const maxDayHour = Math.max(...(dayDetail?.hours.map((h) => h.enter) ?? [0]), 1)
+
+  function handleDownload() {
+    if (!snapshot) return
+    downloadCctvReportExcel(snapshot)
+  }
 
   return (
     <div className="page page-wide cctv-theme">
@@ -22,7 +43,7 @@ export default function CctvWeeklyReport() {
       <header className="page-header cctv-header">
         <div>
           <h1>商舖人流分析報告</h1>
-          <p className="cctv-sub">CCTV 真實數據（入店人次）｜非示範假數</p>
+          <p className="cctv-sub">每日即時存檔｜報告顯示最近 7 日滾動視圖</p>
         </div>
         <div className="cctv-meta">
           <div>
@@ -39,13 +60,18 @@ export default function CctvWeeklyReport() {
               {connected ? '已連接' : '離線'}
             </strong>
           </div>
+          <div>
+            <button type="button" className="btn btn-accent" onClick={handleDownload} disabled={!snapshot}>
+              下載 Excel
+            </button>
+          </div>
         </div>
       </header>
 
       {!hasAny ? (
         <div className="toast-ok" role="status">
-          尚無足夠 CCTV 紀錄。請保持 shop PC 的 <span className="mono">camera\\run.ps1</span>{' '}
-          運行；有人入畫／離畫後會寫入真實週報。
+          尚無 CCTV 紀錄。數據會寫入 <span className="mono">server/data/cctv-daily.json</span>
+          （每天累加，不是一週存一次）。
         </div>
       ) : null}
 
@@ -110,13 +136,16 @@ export default function CctvWeeklyReport() {
         </div>
 
         <div className="card card-pad">
-          <h2 className="section-title">時段入店分佈</h2>
+          <h2 className="section-title">時段入店分佈（週合計）</h2>
           <div className="pct-bars">
             {hourlyShare.map((h) => (
               <div className="pct-row" key={h.label}>
                 <span>{h.label}</span>
                 <div className="pct-track">
-                  <div className="bar-fill cctv-fill" style={{ width: `${(h.pct / maxHour) * 100}%` }} />
+                  <div
+                    className="bar-fill cctv-fill"
+                    style={{ width: `${((h.count || h.pct) / maxHour) * 100}%` }}
+                  />
                 </div>
                 <span className="mono">
                   {h.count} · {h.pct}%
@@ -135,7 +164,7 @@ export default function CctvWeeklyReport() {
                 <div className="pct-track">
                   <div
                     className="bar-fill cctv-fill"
-                    style={{ width: `${(w.pct / maxWeekday) * 100}%` }}
+                    style={{ width: `${((w.count || w.pct) / maxWeekday) * 100}%` }}
                   />
                 </div>
                 <span className="mono">
@@ -148,7 +177,56 @@ export default function CctvWeeklyReport() {
       </section>
 
       <section className="section">
-        <h2 className="section-title">今日 CCTV 時段（即時）</h2>
+        <div className="card card-pad">
+          <div className="cctv-meta" style={{ marginBottom: 12 }}>
+            <h2 className="section-title" style={{ margin: 0 }}>
+              時段入店分佈（按日）
+            </h2>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
+              <span className="meta-label">日期</span>
+              <select
+                value={activeDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                style={{ minWidth: 180 }}
+              >
+                {hourlyByDay.map((d) => (
+                  <option key={d.date} value={d.date}>
+                    {d.date}（{d.weekday}）入 {d.totalEnter}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!dayDetail ? (
+            <p className="hint">無該日數據</p>
+          ) : (
+            <>
+              <p className="hint" style={{ marginTop: 0 }}>
+                {dayDetail.date} · 入 {dayDetail.totalEnter} · 離 {dayDetail.totalExit}
+              </p>
+              <div className="pct-bars">
+                {dayDetail.hours.map((h) => (
+                  <div className="pct-row" key={h.hour}>
+                    <span>{h.hour}</span>
+                    <div className="pct-track">
+                      <div
+                        className="bar-fill cctv-fill"
+                        style={{ width: `${(h.enter / maxDayHour) * 100}%` }}
+                      />
+                    </div>
+                    <span className="mono">
+                      入 {h.enter} · 離 {h.exit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      <section className="section">
+        <h2 className="section-title">今日 CCTV 時段（即時記憶＋磁碟還原）</h2>
         <div className="card" style={{ overflow: 'hidden' }}>
           <table className="table">
             <thead>
@@ -173,7 +251,7 @@ export default function CctvWeeklyReport() {
 
       <p className="cctv-disclaimer">
         {report?.note ??
-          '數據來自 CCTV 推送的入店／離店事件。BLE 日報與本頁分開。重啟伺服器前已寫入磁碟的歷史會保留。'}
+          '每日寫入磁碟；報告為近 7 日視圖。年齡／性別需清晰正面臉，不確定時不計入（減少誤判女）。'}
       </p>
     </div>
   )

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import NavTabs from '../components/NavTabs'
 import MetricCard from '../components/MetricCard'
 import { formatTs, useLiveFeed } from '../hooks/useLiveFeed'
@@ -16,7 +17,7 @@ export default function CctvLive() {
       <header className="page-header cctv-header">
         <div>
           <h1>CCTV 即時數據</h1>
-          <p className="cctv-sub">人流計數 ｜ 即時畫面已關閉以減輕負載</p>
+          <p className="cctv-sub">人流計數 ｜ 峰值店內人數 ｜ 年齡性別可選</p>
         </div>
         <div className="cctv-meta">
           <div>
@@ -31,6 +32,11 @@ export default function CctvLive() {
               {camOnline ? '在線' : '離線'}
             </strong>
           </div>
+          <div>
+            <Link className="btn" to="/cctv/settings">
+              鏡頭設定
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -40,23 +46,27 @@ export default function CctvLive() {
           value={people}
           sub={camOnline ? `更新於 ${formatTs(snapshot?.status.cameraLastHeartbeat)}` : '等待 shop PC'}
         />
-        <MetricCard label="入店人次" value={cam?.enter ?? 0} sub="新出現在畫面" />
-        <MetricCard label="離店人次" value={cam?.exit ?? 0} sub="離開畫面約 3 秒" />
-        <MetricCard label="店內估算" value={cam?.inside ?? 0} sub="入 − 離" />
+        <MetricCard label="入店人次" value={cam?.enter ?? 0} sub="累計進入" />
+        <MetricCard label="離店人次" value={cam?.exit ?? 0} sub="累計離開" />
+        <MetricCard
+          label="店內估算"
+          value={cam?.inside ?? 0}
+          sub={`今日同時最高 ${cam?.peakInside ?? 0} 人`}
+        />
       </section>
 
       <section className="section grid-4">
-        <MetricCard label="男（估計）" value={cam?.male ?? 0} sub="入店時估計" />
-        <MetricCard label="女（估計）" value={cam?.female ?? 0} sub="入店時估計" />
+        <MetricCard
+          label="今日峰值（同時）"
+          value={cam?.peakInside ?? 0}
+          sub="當日畫面同時最多人數"
+        />
+        <MetricCard label="男（估計）" value={cam?.male ?? 0} sub="僅啟用年齡性別時" />
+        <MetricCard label="女（估計）" value={cam?.female ?? 0} sub="僅啟用年齡性別時" />
         <MetricCard
           label="已估年齡段"
           value={ageEntries.reduce((s, [, n]) => s + n, 0)}
           sub="有臉才會計"
-        />
-        <MetricCard
-          label="即時畫面"
-          value={<span style={{ fontSize: 18 }}>已關閉</span>}
-          sub="UPLOAD_FRAMES=0"
         />
       </section>
 
@@ -74,7 +84,7 @@ export default function CctvLive() {
               {ageEntries.length === 0 ? (
                 <tr>
                   <td colSpan={2} style={{ color: 'var(--muted)' }}>
-                    尚無估計（需偵測到臉；僅供 demo）
+                    未啟用或尚無估計 — 到「鏡頭設定」開啟年齡／性別（可選）
                   </td>
                 </tr>
               ) : (
@@ -91,9 +101,8 @@ export default function CctvLive() {
       </section>
 
       <p className="cctv-disclaimer">
-        年齡／性別為演算法估計，僅供示範，不作身份識別或正式統計。即時 JPEG 串流已關閉以減輕
-        AWS／店舖電腦負載；計數與估計仍由 shop PC 的 <span className="mono">camera\\run.ps1</span>{' '}
-        推送。
+        畫面人數＝鏡頭當下偵測人數。店內估算＝入 − 離。年齡／性別可在{' '}
+        <Link to="/cctv/settings">鏡頭設定</Link> 開啟。
       </p>
     </div>
   )

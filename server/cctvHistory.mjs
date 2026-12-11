@@ -33,8 +33,13 @@ function emptyDay() {
   return { enter: 0, exit: 0, byHour: {} }
 }
 
+export function loadDayRecord(day) {
+  const all = readAll()
+  return all[day] || null
+}
+
 /** direction: 'in' | 'out' */
-export function recordCctvCrossing(day, hour, direction) {
+export function recordCctvCrossing(day, hour, direction, extra = {}) {
   const all = readAll()
   const row = all[day] || emptyDay()
   const hk = String(hour).padStart(2, '0')
@@ -45,6 +50,9 @@ export function recordCctvCrossing(day, hour, direction) {
   } else if (direction === 'out') {
     row.exit += 1
     row.byHour[hk].exit += 1
+  }
+  if (extra.peakInside != null) {
+    row.peakInside = Math.max(row.peakInside || 0, Number(extra.peakInside) || 0)
   }
   all[day] = row
   writeAll(all)
@@ -78,20 +86,27 @@ export function getCctvWeekReport(todayKey, todayLive = null) {
   const all = readAll()
   if (todayLive) {
     const prev = all[todayKey] || emptyDay()
-    all[todayKey] = {
-      enter: Math.max(prev.enter || 0, todayLive.enter || 0),
-      exit: Math.max(prev.exit || 0, todayLive.exit || 0),
-      byHour: { ...(prev.byHour || {}) },
-    }
+    const byHour = { ...(prev.byHour || {}) }
+    // Merge live hourly without wiping disk data after restart (memory starts at 0)
     if (Array.isArray(todayLive.hourly)) {
       for (const h of todayLive.hourly) {
         const hk = String(h.label || '').slice(0, 2)
         if (!hk) continue
-        all[todayKey].byHour[hk] = {
-          enter: h.enter || 0,
-          exit: h.exit || 0,
+        const liveEnter = h.enter || 0
+        const liveExit = h.exit || 0
+        if (liveEnter === 0 && liveExit === 0) continue
+        const old = byHour[hk] || { enter: 0, exit: 0 }
+        byHour[hk] = {
+          enter: Math.max(old.enter || 0, liveEnter),
+          exit: Math.max(old.exit || 0, liveExit),
         }
       }
+    }
+    all[todayKey] = {
+      enter: Math.max(prev.enter || 0, todayLive.enter || 0),
+      exit: Math.max(prev.exit || 0, todayLive.exit || 0),
+      peakInside: Math.max(prev.peakInside || 0, todayLive.peakInside || 0),
+      byHour,
     }
   }
 
@@ -141,6 +156,38 @@ export function getCctvWeekReport(todayKey, todayLive = null) {
     pct: Math.round((h.count / hourSum) * 100),
   }))
 
+  // Per-date hourly (not collapsed across the week)
+  const businessHours = []
+  for (let h = 9; h < 21; h++) businessHours.push(String(h).padStart(2, '0'))
+  const hourlyByDay = days.map((d) => {
+    const hours = businessHours.map((hk) => ({
+      hour: `${hk}:00`,
+      enter: d.byHour[hk]?.enter || 0,
+      exit: d.byHour[hk]?.exit || 0,
+    }))
+    const dayEnter = hours.reduce((s, x) => s + x.enter, 0) || 1
+    return {
+      date: d.date,
+      short: d.short,
+      weekday: d.weekday,
+      totalEnter: d.enter,
+      totalExit: d.exit,
+      hours: hours.map((x) => ({
+        ...x,
+        pct: Math.round((x.enter / dayEnter) * 100),
+      })),
+      buckets: hourBuckets.map((b) => {
+        let n = 0
+        let x = 0
+        for (const h of b.hours) {
+          n += d.byHour[h]?.enter || 0
+          x += d.byHour[h]?.exit || 0
+        }
+        return { label: b.label, enter: n, exit: x }
+      }),
+    }
+  })
+
   let peakSlot = { label: '—', count: 0 }
   for (const h of hourTotals) {
     if (h.count > peakSlot.count) peakSlot = { label: h.label, count: h.count }
@@ -189,7 +236,8 @@ export function getCctvWeekReport(todayKey, todayLive = null) {
       exit: d.exit,
     })),
     hourlyShare,
+    hourlyByDay,
     weekdayShare,
-    note: '數據來自 CCTV 入店人次（真實推送）。不足 7 日會顯示 0。',
+    note: '每日入／離即時寫入 server/data/cctv-daily.json（不是只存一週一次）。報告視圖為最近 7 日滾動。年齡／性別為粗估，可關。',
   }
 }

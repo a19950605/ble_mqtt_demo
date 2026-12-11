@@ -496,13 +496,39 @@ a {
   gap: 1px;
 }
 
+.pct-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .pct-bars .pct-row {
   display: grid;
-  grid-template-columns: 48px 1fr 40px;
-  gap: 8px;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 10px;
   align-items: center;
-  margin-bottom: 10px;
   font-size: 13px;
+  min-width: 0;
+}
+
+.pct-bars .pct-row > span:first-child {
+  white-space: nowrap;
+}
+
+.pct-bars .pct-track {
+  min-width: 0;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+}
+
+.pct-bars .pct-row .mono {
+  white-space: nowrap;
+  justify-self: end;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .heatmap {
@@ -713,12 +739,40 @@ a {
   color: var(--muted);
 }
 
-.settings-form input {
+.settings-form input,
+.settings-form select,
+.card-pad input,
+.card-pad select {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
   color: var(--ink);
   background: #fff;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.card-pad label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+
+.check-row,
+.radio-row {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--ink) !important;
+}
+
+.check-row input,
+.radio-row input {
+  width: auto !important;
+  margin-top: 3px;
 }
 
 .settings-help {

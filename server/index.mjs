@@ -19,6 +19,11 @@ import {
   getCameraFrameMeta,
   hasRecentFrame,
 } from './cameraFrames.mjs'
+import {
+  loadCameraSettings,
+  saveCameraSettings,
+  publicCameraSettings,
+} from './cameraSettings.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
@@ -255,6 +260,30 @@ const server = http.createServer(async (req, res) => {
         settings: publicSettings(settings),
         mqttConnected,
       })
+    } catch (err) {
+      json(res, 400, { ok: false, error: err.message })
+    }
+    return
+  }
+
+  if (url === '/api/camera/settings' && req.method === 'GET') {
+    json(res, 200, {
+      ok: true,
+      settings: publicCameraSettings(loadCameraSettings()),
+      note: {
+        liveView: '即時畫面 = 店舖 PC 上載 JPEG，不是瀏覽器／AWS 開 RTSP',
+        ageGender: '年齡／性別可關',
+        retail: 'retail-0013 缺檔退回 YOLOv8n',
+      },
+    })
+    return
+  }
+
+  if (url === '/api/camera/settings' && req.method === 'PUT') {
+    try {
+      const body = await readBody(req)
+      const saved = saveCameraSettings(body || {})
+      json(res, 200, { ok: true, settings: publicCameraSettings(saved) })
     } catch (err) {
       json(res, 400, { ok: false, error: err.message })
     }

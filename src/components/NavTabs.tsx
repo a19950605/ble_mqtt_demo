@@ -20,10 +20,13 @@ export default function NavTabs() {
         <span className="nav-group-label">CCTV 人流</span>
         <div className="nav-tabs">
           <NavLink to="/cctv" end className={linkClass}>
-            即時畫面
+            即時數據
           </NavLink>
           <NavLink to="/cctv/report" className={linkClass}>
             週報分析
+          </NavLink>
+          <NavLink to="/cctv/settings" className={linkClass}>
+            鏡頭設定
           </NavLink>
         </div>
       </div>

@@ -1,8 +1,7 @@
 """
-Shop-LAN camera agent:
-  Tapo RTSP → YOLOv8 person detect → enter/exit (+ optional age/gender) → bridge.
-
-Live JPEG upload is OFF by default (UPLOAD_FRAMES=0) to reduce AWS load.
+Shop-LAN camera agent for a slow CPU (Atom):
+  Open RTSP, run YOLOv8n ONNX once, close the stream, wait, repeat.
+  No PyTorch. The previous YOLO+torch agent is camera/backup/counter_yolo.py.
 """
 
 from __future__ import annotations
@@ -17,9 +16,10 @@ import cv2
 import numpy as np
 import requests
 from dotenv import load_dotenv
-from ultralytics import YOLO
 
-load_dotenv()
+from light_detect import OnnxPerson
+
+load_dotenv(override=True)
 
 BRIDGE = os.getenv("BRIDGE_URL", "http://127.0.0.1:8787").rstrip("/")
 RTSP = os.getenv("RTSP_URL", "")
@@ -34,7 +34,11 @@ UPLOAD_MIN_INTERVAL = float(os.getenv("UPLOAD_MIN_INTERVAL", "1.0"))
 UPLOAD_MAX_WIDTH = int(os.getenv("UPLOAD_MAX_WIDTH", "480"))
 JPEG_QUALITY = int(os.getenv("JPEG_QUALITY", "35"))
 UPLOAD_TIMEOUT = float(os.getenv("UPLOAD_TIMEOUT", "8"))
-ENABLE_AGE_GENDER = os.getenv("ENABLE_AGE_GENDER", "1") == "1"
+ENABLE_AGE_GENDER = os.getenv("ENABLE_AGE_GENDER", "0").strip().lower() in ("1", "true", "yes", "on")
+# One still frame every N seconds. Two agreeing samples before the count changes.
+SAMPLE_SEC = float(os.getenv("SAMPLE_SEC", "2"))
+CONFIRM_SAMPLES = max(1, int(os.getenv("CONFIRM_SAMPLES", "2")))
+DETECT_CONF = float(os.getenv("DETECT_CONF", "0.45"))
 
 _upload_lock = threading.Lock()
 _upload_busy = False
@@ -163,6 +167,25 @@ def draw_overlay(frame, boxes_xyxy, labels, line_y_frac, enters, exits, people, 
     return frame
 
 
+def grab_frame(url: str):
+    """Open the stream, take one fresh frame, close it. Avoids a backed-up decoder."""
+    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+    try:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+    if not cap.isOpened():
+        cap.release()
+        return None
+    frame = None
+    for _ in range(2):
+        ok, got = cap.read()
+        if ok and got is not None:
+            frame = got
+    cap.release()
+    return frame
+
+
 def main() -> None:
     global LINE_Y, ENTER_DIRECTION, COUNT_MODE
 
@@ -173,7 +196,8 @@ def main() -> None:
     print("=== Camera agent (shop LAN) ===")
     print(f"Bridge: {BRIDGE}")
     print(f"COUNT_MODE={COUNT_MODE}  UPLOAD_FRAMES={UPLOAD_FRAMES}  PREVIEW={SHOW_PREVIEW}")
-    print(f"AGE_GENDER={ENABLE_AGE_GENDER}")
+    print(f"AGE_GENDER={ENABLE_AGE_GENDER} (from .env {os.getenv('ENABLE_AGE_GENDER')!r})")
+    print(f"detector=onnx sample={SAMPLE_SEC}s confirm={CONFIRM_SAMPLES}")
 
     age_mod = None
     if ENABLE_AGE_GENDER:
@@ -184,162 +208,59 @@ def main() -> None:
         else:
             print("[warn] age/gender disabled (model load failed)")
 
-    model = YOLO("yolov8n.pt")
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    if not cap.isOpened():
-        raise SystemExit(
-            "Cannot open RTSP. Run: python find_camera.py  then update camera/.env RTSP_URL"
-        )
-
-    last_y: dict[int, float] = {}
-    cool_until: dict[int, float] = defaultdict(float)
-    seen_tracks: set[int] = set()
-    last_seen: dict[int, float] = {}
-    track_demo: dict[int, dict] = {}
-    frame_i = 0
-    last_hb = 0.0
+    detector = OnnxPerson()
     enters = 0
     exits = 0
     people_now = 0
+    pending_n = None
+    pending_hits = 0
 
     while True:
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            print("[rtsp] read failed, reconnecting…")
+        t0 = time.time()
+        frame = grab_frame(url)
+        if frame is None:
+            print("[rtsp] no frame, skip")
             time.sleep(1)
-            cap.release()
-            cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
             continue
 
-        frame_i += 1
-        now = time.time()
-        if now - last_hb > 8:
-            heartbeat(people_now)
-            last_hb = now
+        found = detector.detect(frame, conf=DETECT_CONF)
+        raw_n = len(found)
+        dt = time.time() - t0
+        print(f"[raw] {raw_n} in {dt:.1f}s")
 
-        if frame_i % FRAME_STRIDE != 0:
-            continue
-
-        h = frame.shape[0]
-        line_px = h * LINE_Y
-        people_boxes = []
-        box_labels = []
-        margin = max(12.0, h * 0.03)
-
-        results = model.track(frame, persist=True, classes=[0], conf=0.45, verbose=False)
-        boxes = results[0].boxes
-        if boxes is not None and len(boxes):
-            xyxy = boxes.xyxy.cpu().numpy()
-            has_ids = boxes.id is not None
-            ids = boxes.id.cpu().numpy().astype(int) if has_ids else None
-            for i, box in enumerate(xyxy):
-                x1, y1, x2, y2 = box
-                people_boxes.append((x1, y1, x2, y2))
-                label = "Person"
-                tid = int(ids[i]) if has_ids else None
-                if tid is not None:
-                    last_seen[tid] = now
-                    demo = track_demo.get(tid)
-                    if demo:
-                        label = f"{demo.get('gender', '?')} {demo.get('age_bucket', '')}".strip()
-
-                if tid is None:
-                    box_labels.append(label)
-                    continue
-
-                if COUNT_MODE == "appear":
-                    if tid not in seen_tracks:
-                        seen_tracks.add(tid)
+        if raw_n == people_now:
+            pending_hits = 0
+            pending_n = None
+        else:
+            if pending_n != raw_n:
+                pending_n = raw_n
+                pending_hits = 1
+            else:
+                pending_hits += 1
+            if pending_hits >= CONFIRM_SAMPLES:
+                delta = raw_n - people_now
+                if delta > 0:
+                    gender = age_bucket = None
+                    if age_mod and found:
+                        est = age_mod(frame, found[0][:4])
+                        if est:
+                            gender, age_bucket = est["gender"], est["age_bucket"]
+                        else:
+                            print("[age] skip — no clear face / low conf")
+                    for _ in range(delta):
                         enters += 1
-                        gender = age_bucket = None
-                        if age_mod:
-                            est = age_mod(frame, (x1, y1, x2, y2))
-                            if est:
-                                gender, age_bucket = est["gender"], est["age_bucket"]
-                                track_demo[tid] = est
-                                label = f"{gender} {age_bucket}"
                         post_event("in", gender, age_bucket)
                 else:
-                    fy = float(y2)
-                    prev = last_y.get(tid)
-                    last_y[tid] = fy
-                    if prev is not None and now >= cool_until[tid]:
-                        crossed_down = prev < line_px - margin and fy > line_px + margin
-                        crossed_up = prev > line_px + margin and fy < line_px - margin
-                        direction = None
-                        if ENTER_DIRECTION == "down":
-                            if crossed_down:
-                                direction = "in"
-                            elif crossed_up:
-                                direction = "out"
-                        else:
-                            if crossed_up:
-                                direction = "in"
-                            elif crossed_down:
-                                direction = "out"
-                        if direction:
-                            cool_until[tid] = now + 5.0
-                            gender = age_bucket = None
-                            if direction == "in":
-                                enters += 1
-                                if age_mod:
-                                    est = age_mod(frame, (x1, y1, x2, y2))
-                                    if est:
-                                        gender, age_bucket = est["gender"], est["age_bucket"]
-                                        track_demo[tid] = est
-                                        label = f"{gender} {age_bucket}"
-                            else:
-                                exits += 1
-                            post_event(direction, gender, age_bucket)
+                    for _ in range(-delta):
+                        exits += 1
+                        post_event("out")
+                people_now = raw_n
+                pending_hits = 0
+                pending_n = None
+                print(f"[people] {people_now}")
 
-                box_labels.append(label)
-
-        people_now = len(people_boxes)
-
-        if COUNT_MODE == "appear":
-            gone = [
-                tid
-                for tid, t in list(last_seen.items())
-                if tid in seen_tracks and now - t >= LOST_SEC
-            ]
-            for tid in gone:
-                seen_tracks.discard(tid)
-                last_seen.pop(tid, None)
-                track_demo.pop(tid, None)
-                exits += 1
-                post_event("out")
-
-        if UPLOAD_FRAMES or SHOW_PREVIEW:
-            annotated = draw_overlay(
-                frame.copy(),
-                people_boxes,
-                box_labels or ["Person"] * len(people_boxes),
-                LINE_Y,
-                enters,
-                exits,
-                people_now,
-                COUNT_MODE,
-                ENTER_DIRECTION,
-            )
-            queue_upload(annotated, people_now, enters, exits)
-            if SHOW_PREVIEW:
-                cv2.imshow("Tapo counter", annotated)
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord("q"):
-                    break
-                if key == ord("m"):
-                    COUNT_MODE = "line" if COUNT_MODE == "appear" else "appear"
-                    print(f"[cfg] COUNT_MODE={COUNT_MODE}")
-                if key == ord("i"):
-                    ENTER_DIRECTION = "up" if ENTER_DIRECTION == "down" else "down"
-                    print(f"[cfg] ENTER_DIRECTION={ENTER_DIRECTION}")
-                if key in (ord("+"), ord("=")):
-                    LINE_Y = min(0.95, LINE_Y + 0.02)
-                if key == ord("-"):
-                    LINE_Y = max(0.05, LINE_Y - 0.02)
-
-    cap.release()
-    cv2.destroyAllWindows()
+        heartbeat(people_now)
+        time.sleep(SAMPLE_SEC)
 
 
 if __name__ == "__main__":

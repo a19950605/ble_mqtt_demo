@@ -4,41 +4,53 @@
 
 | Where | What runs |
 |-------|-----------|
-| **Shop PC (same Wi‑Fi as Tapo)** | `counter.py` |
-| **AWS / localhost** | Node bridge — counts (+ optional frames) |
+| **Shop PC (same Wi‑Fi as Tapo)** | `counter.py` + **local** `RTSP_URL` in `.env` |
+| **AWS** | Website + bridge only — **cannot** open `rtsp://192.168.x.x` |
 
 ```
-Tapo RTSP → shop PC (YOLO + optional age/gender) → HTTP events → AWS web
+Tapo (LAN RTSP) → shop PC agent → HTTP counts → AWS web
 ```
 
-Live JPEG upload is **off by default** (`UPLOAD_FRAMES=0`) to reduce load.
+### Fast PC (this machine)
 
-## Setup
+Uses `camera/backup/counter_yolo.py` with PyTorch if you restore it. Current default is the **light ONNX** agent for Atom / slow CPUs.
+
+### Slow PC (Atom x5-Z8350)
+
+```powershell
+cd camera
+py -m venv .venv-light
+.\.venv-light\Scripts\pip.exe install -r requirements-light.txt
+# copy yolov8n.onnx + counter.py + light_detect.py + age_gender.py
+.\.venv-light\Scripts\python.exe -u counter.py
+```
+
+## Find the camera IP (new network)
+
+```powershell
+# Edit SCAN_SUBNET in find_camera.py or set env, e.g. 192.168.1
+$env:SCAN_SUBNET='192.168.1'
+.\.venv-light\Scripts\python.exe find_camera.py
+```
+
+Or open the **Tapo app** → camera → settings → IP / Network. Then set:
+
+```
+RTSP_URL=rtsp://USER:PASS@THAT-IP:554/stream2
+BRIDGE_URL=http://YOUR-EC2-PUBLIC-IP:8787
+```
+
+## Setup (full YOLO)
 
 ```powershell
 cd camera
 .\setup.ps1
 ```
 
-If RTSP fails:
-
-```powershell
-.\.venv\Scripts\python.exe find_camera.py
-```
-
-Put the printed URL into `.env`. Prefer **`/stream2`** if `/stream1` fails (common on this Tapo).
-
-Key `.env` flags:
-
-- `BRIDGE_URL=http://YOUR-EC2` (nginx port 80; not `:8787` if blocked)
-- `UPLOAD_FRAMES=0` / `SHOW_PREVIEW=0` — no live video
-- `ENABLE_AGE_GENDER=1` — demo age/sex on enter (face required)
-
 ## Run
 
 ```powershell
 cd camera
-.\run.ps1
+.\.venv-light\Scripts\python.exe -u counter.py
+# or: .\run.ps1  (old YOLO venv)
 ```
-
-Age/gender models download once into `camera/models/` on first run.
