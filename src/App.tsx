@@ -9,7 +9,8 @@ import Settings from './pages/Settings'
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<LiveMonitor />} />
+      <Route path="/" element={<CctvLive />} />
+      <Route path="/ble" element={<LiveMonitor />} />
       <Route path="/report" element={<Navigate to="/ble/report" replace />} />
       <Route path="/ble/report" element={<DailyReport />} />
       <Route path="/cctv" element={<CctvLive />} />

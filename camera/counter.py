@@ -35,10 +35,10 @@ UPLOAD_MAX_WIDTH = int(os.getenv("UPLOAD_MAX_WIDTH", "480"))
 JPEG_QUALITY = int(os.getenv("JPEG_QUALITY", "35"))
 UPLOAD_TIMEOUT = float(os.getenv("UPLOAD_TIMEOUT", "8"))
 ENABLE_AGE_GENDER = os.getenv("ENABLE_AGE_GENDER", "0").strip().lower() in ("1", "true", "yes", "on")
-# One still frame every N seconds. Two agreeing samples before the count changes.
-SAMPLE_SEC = float(os.getenv("SAMPLE_SEC", "2"))
-CONFIRM_SAMPLES = max(1, int(os.getenv("CONFIRM_SAMPLES", "2")))
-DETECT_CONF = float(os.getenv("DETECT_CONF", "0.45"))
+# ONNX @320 often scores people ~0.22–0.35 — 0.45 was why [raw] stayed 0
+SAMPLE_SEC = float(os.getenv("SAMPLE_SEC", "1.5"))
+CONFIRM_SAMPLES = max(1, int(os.getenv("CONFIRM_SAMPLES", "1")))
+DETECT_CONF = float(os.getenv("DETECT_CONF", "0.22"))
 
 _upload_lock = threading.Lock()
 _upload_busy = False
@@ -167,6 +167,22 @@ def draw_overlay(frame, boxes_xyxy, labels, line_y_frac, enters, exits, people, 
     return frame
 
 
+def fetch_camera_settings() -> None:
+    """Website settings: sample interval and age/gender only."""
+    global SAMPLE_SEC, ENABLE_AGE_GENDER
+    try:
+        r = requests.get(f"{BRIDGE}/api/camera/settings", timeout=3)
+        if r.status_code != 200:
+            return
+        s = r.json().get("settings") or {}
+        if "sampleIntervalSec" in s:
+            SAMPLE_SEC = max(1.0, float(s.get("sampleIntervalSec") or SAMPLE_SEC))
+        if "enableAgeGender" in s:
+            ENABLE_AGE_GENDER = bool(s.get("enableAgeGender"))
+    except Exception as e:
+        print(f"[settings] {e}")
+
+
 def grab_frame(url: str):
     """Open the stream, take one fresh frame, close it. Avoids a backed-up decoder."""
     cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
@@ -187,7 +203,7 @@ def grab_frame(url: str):
 
 
 def main() -> None:
-    global LINE_Y, ENTER_DIRECTION, COUNT_MODE
+    global LINE_Y, ENTER_DIRECTION, COUNT_MODE, ENABLE_AGE_GENDER, SAMPLE_SEC
 
     if not RTSP:
         raise SystemExit("Set RTSP_URL in camera/.env — or run: python find_camera.py")
@@ -214,8 +230,23 @@ def main() -> None:
     people_now = 0
     pending_n = None
     pending_hits = 0
+    last_settings = 0.0
 
     while True:
+        now = time.time()
+        if now - last_settings > 15:
+            last_settings = now
+            prev_age = ENABLE_AGE_GENDER
+            fetch_camera_settings()
+            if ENABLE_AGE_GENDER and not prev_age:
+                from age_gender import ensure_loaded, estimate_from_person_box
+
+                age_mod = estimate_from_person_box if ensure_loaded() else None
+                print(f"[settings] age={ENABLE_AGE_GENDER} sample={SAMPLE_SEC}s")
+            elif not ENABLE_AGE_GENDER and prev_age:
+                age_mod = None
+                print("[settings] age=False")
+
         t0 = time.time()
         frame = grab_frame(url)
         if frame is None:
@@ -223,15 +254,14 @@ def main() -> None:
             time.sleep(1)
             continue
 
-        found = detector.detect(frame, conf=DETECT_CONF)
+        found, max_score = detector.detect(frame, conf=DETECT_CONF)
         raw_n = len(found)
         dt = time.time() - t0
-        print(f"[raw] {raw_n} in {dt:.1f}s")
+        where = " ".join(f"{s:.2f}@({x1:.0f},{y1:.0f})" for x1, y1, _x2, _y2, s in found)
+        print(f"[raw] {raw_n} in {dt:.1f}s (max={max_score:.2f}) {where}")
 
-        if raw_n == people_now:
-            pending_hits = 0
-            pending_n = None
-        else:
+        # 畫面人數 = what this frame sees (multi-person = multiple body boxes)
+        if raw_n != people_now:
             if pending_n != raw_n:
                 pending_n = raw_n
                 pending_hits = 1
@@ -250,7 +280,7 @@ def main() -> None:
                     for _ in range(delta):
                         enters += 1
                         post_event("in", gender, age_bucket)
-                else:
+                elif delta < 0:
                     for _ in range(-delta):
                         exits += 1
                         post_event("out")
@@ -258,8 +288,12 @@ def main() -> None:
                 pending_hits = 0
                 pending_n = None
                 print(f"[people] {people_now}")
+        else:
+            pending_hits = 0
+            pending_n = None
 
-        heartbeat(people_now)
+        # Push live frame count so web 畫面人數 is not stuck at 0 while waiting
+        heartbeat(raw_n if pending_hits == 0 else max(people_now, raw_n))
         time.sleep(SAMPLE_SEC)
 
 

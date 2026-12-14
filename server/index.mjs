@@ -254,7 +254,7 @@ const server = http.createServer(async (req, res) => {
         delete patch.mqttPass
       }
       settings = saveSettings(patch)
-      connectMqtt()
+      if (process.env.ENABLE_MQTT === '1') connectMqtt()
       json(res, 200, {
         ok: true,
         settings: publicSettings(settings),
@@ -416,7 +416,8 @@ setInterval(() => {
   broadcast(enrichSnap(store.snapshot()))
 }, 1000)
 
-connectMqtt()
+if (process.env.ENABLE_MQTT === '1') connectMqtt()
+else console.log('[mqtt] off (CCTV does not use MQTT). Set ENABLE_MQTT=1 to connect the BLE gateway.')
 
 server.listen(config.ws.port, () => {
   console.log(`[listen] http://0.0.0.0:${config.ws.port}`)

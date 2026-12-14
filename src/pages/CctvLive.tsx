@@ -101,8 +101,8 @@ export default function CctvLive() {
       </section>
 
       <p className="cctv-disclaimer">
-        畫面人數＝鏡頭當下偵測人數。店內估算＝入 − 離。年齡／性別可在{' '}
-        <Link to="/cctv/settings">鏡頭設定</Link> 開啟。
+        畫面人數是鏡頭當下看到的人。年齡／性別在{' '}
+        <Link to="/cctv/settings">鏡頭設定</Link>。
       </p>
     </div>
   )
